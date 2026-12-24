@@ -1,6 +1,7 @@
 """Polled quota readings: which ones to store, and how to serve them as a step function."""
 
 import threading
+from collections import deque
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
@@ -59,18 +60,36 @@ def _claim(row: dict) -> bool:
         return True
 
 
+def _readings(db: Session, window_type: str, since: datetime) -> list:
+    return db.execute(
+        select(QuotaSnapshot.timestamp, QuotaSnapshot.percent_used, QuotaSnapshot.resets_at)
+        .where(QuotaSnapshot.window_type == window_type, QuotaSnapshot.timestamp >= naive_utc(since))
+        .order_by(QuotaSnapshot.timestamp)
+    ).all()
+
+
+def percent_by_hour(db: Session, window_type: str, hours: list[datetime]) -> dict[datetime, float]:
+    """Percent used at the start of each hour: the latest reading, or 0 once its window has reset."""
+    longest_window = timedelta(days=7)
+    readings = deque(_readings(db, window_type, hours[0] - longest_window))
+    held = None
+    percent = {}
+    for hour in hours:
+        at = naive_utc(hour)
+        while readings and readings[0].timestamp <= at:
+            held = readings.popleft()
+        has_reset = held is None or (held.resets_at is not None and at >= held.resets_at)
+        percent[hour] = 0.0 if has_reset else held.percent_used
+    return percent
+
+
 def quota_history(db: Session, window_type: str, since: datetime) -> list[dict]:
     """Readings where the value or reset time changed, oldest first, plus the final reading.
 
     The client holds each reading until the next, so a run of equal readings looks the same as its
     first. The final one is kept to mark where the line ends.
     """
-    readings = db.execute(
-        select(QuotaSnapshot.timestamp, QuotaSnapshot.percent_used, QuotaSnapshot.resets_at)
-        .where(QuotaSnapshot.window_type == window_type, QuotaSnapshot.timestamp >= naive_utc(since))
-        .order_by(QuotaSnapshot.timestamp)
-    ).all()
-
+    readings = _readings(db, window_type, since)
     history = []
     previous = None
     for reading in readings:

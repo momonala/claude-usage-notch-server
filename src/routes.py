@@ -22,10 +22,13 @@ from src.analytics import WEEK_DAYS
 from src.analytics import Period
 from src.analytics import compute_analytics
 from src.analytics import days_back
+from src.analytics import midnight
+from src.baseline import baseline_hours
 from src.database import session_scope
 from src.ingest import insert_usage_records
 from src.models import QuotaSnapshot
 from src.models import parse_timestamp
+from src.quota import percent_by_hour
 from src.quota import quota_history
 from src.quota import store_quota_snapshots
 from src.telemetry import metrics
@@ -127,12 +130,15 @@ def get_analytics():
 
     with session_scope() as db:
         last_24h = now - timedelta(hours=24)
+        past_hours = baseline_hours(midnight(now))
         result = compute_analytics(
             history=load_usage(db, Resolution.HOUR, tz),
             last_24h=load_usage(db, Resolution.MINUTE, tz, since=last_24h),
             period=period,
             now=now,
             session_since=session_since,
+            session_percent=percent_by_hour(db, "session", past_hours),
+            weekly_percent=percent_by_hour(db, "weekly", past_hours),
         )
         result["session_quota_history"] = quota_history(db, "session", last_24h)
         result["weekly_quota_history"] = quota_history(db, "weekly", days_back(now, WEEK_DAYS))

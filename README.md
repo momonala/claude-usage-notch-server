@@ -82,6 +82,7 @@ it's a single-user store, and the rare schema change ships as a one-off script.
 | `src/models.py` | `UsageRecord` / `QuotaSnapshot` models + JSON parsing |
 | `src/pricing.py` | API list prices per model: the only price table |
 | `src/usage.py` | Reads usage from the DB, grouped in SQL and priced |
+| `src/baseline.py` | Averages past usage by hour or weekday, for the faint line behind each chart |
 | `src/quota.py` | Which polled quota readings to store, and their history for the charts |
 | `src/analytics.py` | On-demand aggregation for `/api/analytics` (cost, breakdowns, buckets) |
 | `src/database.py` | Engine, `session_scope`, `init_db` |
@@ -175,6 +176,8 @@ curl 'http://localhost:5014/api/analytics?period=30D&tz=Europe/Berlin&session_si
 | `token_types`, `models`, `projects`, `skills` | `label`, `tokens`, `cost` and `fraction` of the period's cost; the last three are the top 5 by cost |
 | `cost_series`, `session_series` | One value per hour (`1D`), day (`7D`, `30D`) or month (`All`) |
 | `hourly_activity` | Average requests per hour of day |
+| `baseline` (in each series and `hourly_activity`) | Normal value: the average for the same hour or weekday over the last 28 full days. For `All`, the average month, without the first and current ones |
+| `session_baseline`, `weekly_baseline` | The same for the two windows, per hour: `percent_used`, and `tokens` per bucket |
 | `cache_hit_rate` | Share of prompt tokens read from the cache |
 | `session_buckets`, `weekly_buckets` | Tokens without cache reads, per minute over 24 hours and per hour over 7 days |
 | `session_quota_history`, `weekly_quota_history`, `credit_quota_history` | Polled quota readings, oldest first, without repeats |

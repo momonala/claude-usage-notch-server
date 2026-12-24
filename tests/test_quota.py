@@ -5,6 +5,7 @@ from datetime import datetime
 
 from src.database import session_scope
 from src.models import QuotaSnapshot
+from src.quota import percent_by_hour
 from src.quota import quota_history
 from src.quota import store_quota_snapshots
 from tests.test_routes import _quota
@@ -64,3 +65,19 @@ def test_reset_times_that_drift_by_milliseconds_become_one():
         )
     )
     assert {p["resets_at"] for p in history} == {"2026-06-16T17:00:00.000Z"}
+
+
+def test_percent_by_hour_holds_a_reading_until_its_reset():
+    reading = _quota("session", "2026-06-11T08:30:00Z", percent_used=0.5, resets_at="2026-06-11T11:00:00Z")
+    store_quota_snapshots([QuotaSnapshot.row_from_json(reading)])
+    hours = [datetime(2026, 6, 11, h, tzinfo=UTC) for h in range(8, 12)]
+    with session_scope() as db:
+        assert list(percent_by_hour(db, "session", hours).values()) == [0, 0.5, 0.5, 0]
+
+
+def test_percent_by_hour_starts_from_the_reading_already_in_force():
+    reading = _quota("weekly", "2026-06-10T23:50:00Z", percent_used=0.4, resets_at="2026-06-14T00:00:00Z")
+    store_quota_snapshots([QuotaSnapshot.row_from_json(reading)])
+    midnight = datetime(2026, 6, 11, tzinfo=UTC)
+    with session_scope() as db:
+        assert percent_by_hour(db, "weekly", [midnight]) == {midnight: 0.4}

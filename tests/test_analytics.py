@@ -31,7 +31,7 @@ def _add(timestamp: str, **overrides) -> None:
     insert_usage_records([record])
 
 
-def _analytics(period: Period = Period.MONTH) -> dict:
+def _analytics(period: Period = Period.MONTH, session_percent: dict | None = None) -> dict:
     with session_scope() as db:
         return compute_analytics(
             history=load_usage(db, Resolution.HOUR, BERLIN),
@@ -39,6 +39,8 @@ def _analytics(period: Period = Period.MONTH) -> dict:
             period=period,
             now=NOW,
             session_since=NOW - timedelta(hours=2),
+            session_percent=session_percent or {},
+            weekly_percent={},
         )
 
 
@@ -105,7 +107,11 @@ def test_hourly_activity_averages_from_the_first_request():
     _add("2026-06-02T08:00:00Z")
     _add("2026-06-02T08:30:00Z")
 
-    assert _analytics(Period.ALL)["hourly_activity"][10] == {"hour": 10, "value": pytest.approx(2 / 10)}
+    assert _analytics(Period.ALL)["hourly_activity"][10] == {
+        "hour": 10,
+        "value": pytest.approx(2 / 10),
+        "baseline": pytest.approx(2 / 28),
+    }
 
 
 def test_breakdowns_rank_by_cost_within_the_period():
@@ -160,3 +166,51 @@ def test_unpriced_models_are_reported():
     _add("2026-06-10T08:00:00Z", model="<synthetic>", input_tokens=0)
 
     assert _analytics()["unpriced_models"] == ["claude-opus-9"]
+
+
+def test_daily_baseline_averages_the_same_weekday_and_leaves_today_out():
+    _add("2026-06-04T08:00:00Z")  # Thursday, one week ago
+    _add("2026-05-21T08:00:00Z", input_tokens=3_000_000)  # Thursday, three weeks ago
+    _add("2026-05-07T08:00:00Z")  # Thursday, before the four weeks
+    _add("2026-06-11T08:00:00Z", input_tokens=50_000_000)  # today, a Thursday
+
+    baseline = [p["baseline"] for p in _analytics(Period.WEEK)["cost_series"]]
+
+    assert baseline == pytest.approx([0, 0, 0, 0, 0, 0, (3 + 9) / 4])
+
+
+def test_hourly_baseline_averages_the_same_hour_over_28_days():
+    _add("2026-06-04T08:00:00Z")
+
+    series = _analytics(Period.DAY)["cost_series"]
+
+    assert {p["date"][11:13]: p["baseline"] for p in series if p["baseline"]} == {"08": pytest.approx(3 / 28)}
+
+
+def test_all_time_baseline_leaves_out_the_first_and_current_months():
+    _add("2026-04-20T08:00:00Z")
+    _add("2026-05-20T08:00:00Z", input_tokens=3_000_000)
+    _add("2026-06-05T08:00:00Z", input_tokens=50_000_000)
+
+    assert [p["baseline"] for p in _analytics(Period.ALL)["cost_series"]] == pytest.approx([9, 9, 9])
+
+
+def test_session_baseline_averages_quota_and_tokens_per_minute():
+    _add("2026-06-04T08:00:00Z", input_tokens=28 * 60)
+    percent = {datetime(2026, 6, 4, 10, tzinfo=BERLIN): 0.56}
+
+    baseline = _analytics(session_percent=percent)["session_baseline"]
+
+    assert len(baseline) == 25
+    assert [p for p in baseline if p["tokens"]] == [
+        {"timestamp": "2026-06-11T08:00:00.000Z", "percent_used": pytest.approx(0.02), "tokens": 1}
+    ]
+
+
+def test_hourly_activity_over_one_day_counts_each_hour_once():
+    _add("2026-06-10T18:00:00Z")  # yesterday, 20:00 in Berlin
+    _add("2026-06-11T08:00:00Z")  # today, 10:00 in Berlin
+
+    activity = _analytics(Period.DAY)["hourly_activity"]
+
+    assert {h["hour"]: h["value"] for h in activity if h["value"]} == {10: 1, 20: 1}

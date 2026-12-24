@@ -211,6 +211,8 @@ def test_analytics_on_an_empty_db_has_every_field_the_app_decodes(client):
         "session_series",
         "session_buckets",
         "weekly_buckets",
+        "session_baseline",
+        "weekly_baseline",
         "session_quota_history",
         "weekly_quota_history",
         "credit_quota_history",
