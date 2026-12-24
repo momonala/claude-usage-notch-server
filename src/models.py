@@ -4,7 +4,7 @@
 `assistant`-type JSONL lines in ~/.claude/projects/**/*.jsonl (Claude Code writes
 one line per content block, each repeating the request's usage);
 `quota_snapshots` holds polled quota readings,
-stored only when the value changes plus a periodic heartbeat (see `routes.py`).
+stored only when the value changes plus a periodic heartbeat (see `quota.py`).
 The notch app POSTs both and reads aggregates back from /api/analytics.
 """
 
@@ -45,16 +45,9 @@ def format_timestamp(value: datetime) -> str:
     return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
 
 
-class UsageStats(Base):
-    """Single-row table caching lifetime_cost to avoid full table scans."""
-
-    __tablename__ = "usage_stats"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
-    lifetime_cost: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    last_updated: Mapped[datetime] = mapped_column(
-        DateTime, default=lambda: datetime.now(UTC), nullable=False
-    )
+def naive_utc(value: datetime) -> datetime:
+    """The form SQLite stores: UTC without a time zone."""
+    return value.astimezone(UTC).replace(tzinfo=None)
 
 
 class QuotaSnapshot(Base):

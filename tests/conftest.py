@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 import src.database as database
-import src.routes as routes
+import src.quota as quota
 from src.models import Base
 
 
@@ -20,6 +20,6 @@ def temp_db(tmp_path, monkeypatch):
     monkeypatch.setattr(
         database, "SessionLocal", sessionmaker(bind=engine, expire_on_commit=False, future=True)
     )
-    monkeypatch.setattr(routes, "_last_stored_quota", {})
+    monkeypatch.setattr(quota, "_last_stored", {})
     Base.metadata.create_all(engine)
     yield

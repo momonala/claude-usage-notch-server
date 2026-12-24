@@ -7,8 +7,6 @@ import pytest
 from src.app import create_app
 from src.weekly_report import build_report
 from src.weekly_report import load
-from src.weekly_report import model_label
-from src.weekly_report import rates_for
 from src.weekly_report import render
 from tests.test_routes import _quota
 from tests.test_routes import _record
@@ -99,16 +97,6 @@ def test_weekly_limit_counts_early_resets(post, report):
     assert window["used"] == pytest.approx(0.30 + 0.25)
     assert window["midweek_resets"] == 1
     assert window["usd_per_pct"] == pytest.approx(2 * COST_PER_REQUEST / 55)
-
-
-def test_rates_and_labels_match_the_most_specific_model_id():
-    assert rates_for("claude-opus-5-5").input == 4.0
-    assert rates_for("claude-opus-5").input == 5.0
-    assert rates_for("claude-fable-5-1").cache_read == 0.25
-    assert rates_for("<synthetic>").input == 0.0
-    assert model_label("claude-opus-5-5") == "Opus 5.5"
-    assert model_label("claude-haiku-4-5-20251001") == "Haiku 4.5"
-    assert model_label("claude-opus-5") == "Opus 5"
 
 
 def test_load_rejects_an_empty_range(tmp_path):

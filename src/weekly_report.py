@@ -6,7 +6,6 @@ Usage:
 """
 
 import json
-import re
 import sqlite3
 import statistics
 from collections import Counter
@@ -23,6 +22,12 @@ import typer
 from src.config import DB_PATH
 from src.config import REPORT_WORK_PATHS
 from src.models import project_from_cwd
+from src.pricing import CATEGORIES
+from src.pricing import LONG_PROMPT_TOKENS
+from src.pricing import Tokens
+from src.pricing import cost_by_category
+from src.pricing import model_label
+from src.pricing import rates_for
 
 TEMPLATE_PATH = Path(__file__).with_name("weekly_report.html")
 
@@ -30,53 +35,6 @@ TOP_PROJECTS = 20
 TOP_SKILLS = 15
 TOP_MODELS = 5
 SESSION_BUCKETS_USD = [0.1, 1, 5, 20, 50]
-
-
-@dataclass(frozen=True)
-class Rates:
-    input: float
-    cache_read: float
-
-    @property
-    def output(self) -> float:
-        return self.input * 5
-
-    @property
-    def cache_write_5m(self) -> float:
-        return self.input * 1.25
-
-    @property
-    def cache_write_1h(self) -> float:
-        return self.input * 2
-
-
-# USD per million tokens, matched by model-id prefix; most specific prefix first.
-_RATES: list[tuple[str, Rates]] = [
-    ("claude-opus-5-5", Rates(input=4.0, cache_read=0.20)),
-    ("claude-fable-5-1", Rates(input=10.0, cache_read=0.25)),
-    ("claude-mythos-5-1", Rates(input=10.0, cache_read=0.25)),
-    ("claude-fable", Rates(input=10.0, cache_read=1.0)),
-    ("claude-mythos", Rates(input=10.0, cache_read=1.0)),
-    ("claude-opus", Rates(input=5.0, cache_read=0.50)),
-    ("claude-sonnet-5", Rates(input=2.0, cache_read=0.20)),
-    ("claude-sonnet", Rates(input=3.0, cache_read=0.30)),
-    ("claude-haiku-5-5", Rates(input=0.10, cache_read=0.01)),
-    ("claude-haiku", Rates(input=1.0, cache_read=0.10)),
-]
-_NO_COST = Rates(input=0.0, cache_read=0.0)
-
-
-def rates_for(model: str) -> Rates:
-    return next((rates for prefix, rates in _RATES if model.startswith(prefix)), _NO_COST)
-
-
-def model_label(model: str) -> str:
-    """'claude-opus-5-5' -> 'Opus 5.5', 'claude-haiku-4-5-20251001' -> 'Haiku 4.5'."""
-    match = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?", model)
-    if not match:
-        return model
-    family, major, minor = match.groups()
-    return f"{family.title()} {major}{'.' + minor if minor else ''}"
 
 
 def is_work(cwd: str, work_paths: list[str]) -> bool:
@@ -130,13 +88,14 @@ class Request:
         return sum(self.usd.values())
 
 
-CATEGORIES = ("input", "output", "cache_write", "cache_read")
-
-
 def to_request(row: sqlite3.Row, work_paths: list[str]) -> Request:
-    rates = rates_for(row["model"])
-    cache_write_1h = row["ephemeral_1h_tokens"]
-    cache_write_5m = row["cache_creation_tokens"] - cache_write_1h
+    tokens = Tokens(
+        input=row["input_tokens"],
+        output=row["output_tokens"],
+        cache_write=row["cache_creation_tokens"],
+        cache_write_1h=row["ephemeral_1h_tokens"],
+        cache_read=row["cache_read_tokens"],
+    )
     return Request(
         at=parse_ts(row["timestamp"]),
         session_id=row["session_id"],
@@ -144,19 +103,8 @@ def to_request(row: sqlite3.Row, work_paths: list[str]) -> Request:
         model=row["model"],
         skill=row["attribution_skill"],
         work=is_work(row["cwd"], work_paths),
-        tokens={
-            "input": row["input_tokens"],
-            "output": row["output_tokens"],
-            "cache_write": row["cache_creation_tokens"],
-            "cache_read": row["cache_read_tokens"],
-        },
-        usd={
-            "input": row["input_tokens"] * rates.input / 1e6,
-            "output": row["output_tokens"] * rates.output / 1e6,
-            "cache_write": (cache_write_5m * rates.cache_write_5m + cache_write_1h * rates.cache_write_1h)
-            / 1e6,
-            "cache_read": row["cache_read_tokens"] * rates.cache_read / 1e6,
-        },
+        tokens=tokens.by_category(),
+        usd=cost_by_category(row["model"], tokens, long_prompt=tokens.prompt > LONG_PROMPT_TOKENS),
     )
 
 
@@ -383,10 +331,11 @@ def weekly_report_cli(
     db: str = typer.Option(DB_PATH, help="SQLite DB to read."),
 ) -> None:
     requests, quota = load(db, since, REPORT_WORK_PATHS)
-    unpriced = sorted({r.model for r in requests if rates_for(r.model) is _NO_COST and r.total_tokens})
+    unpriced = sorted({r.model for r in requests if rates_for(r.model) is None and r.total_tokens})
     if unpriced:
         typer.secho(
-            f"No price for {', '.join(unpriced)}: counted as $0. Add them to _RATES.", fg=typer.colors.YELLOW
+            f"No price for {', '.join(unpriced)}: counted as $0. Add them to src/pricing.py.",
+            fg=typer.colors.YELLOW,
         )
     report = build_report(requests, quota)
     out = out.expanduser()

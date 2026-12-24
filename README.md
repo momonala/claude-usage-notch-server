@@ -10,8 +10,7 @@ history outlive the ~30-day JSONL retention and loads the chart faster than re-p
 local files.
 
 It aggregates them on demand for the chart via `/api/analytics` (cost, cache-hit rate, model/project/
-skill breakdowns, daily series, time buckets). The aggregation lives in `src/analytics.py`
-and previously ran in Swift.
+skill breakdowns, daily series, time buckets).
 
 ## Prerequisites
 
@@ -60,10 +59,8 @@ skills.
 - **Work vs personal comes from the working directory.** A request is work when its `cwd` contains a
   path from `report_work_paths` in `pyproject.toml`. Old paths stay in that list after a repo moves,
   or its history flips to personal.
-- **Costs are list-price estimates**, from the `_RATES` table in `src/weekly_report.py`. The command
+- **Costs are list-price estimates**, from the table in `src/pricing.py` that the app uses too. The command
   warns about any model missing from it and counts that model as $0.
-- **The 1-hour cache-write rate (2× input) is unverified.** Most cache writes use the 1-hour cache,
-  so this one number moves the cost totals noticeably.
 - **Weekly limit use adds up rises between readings.** Anthropic sometimes resets the weekly limit
   early without changing `resets_at`, so the peak reading alone undercounts those weeks.
 
@@ -82,11 +79,14 @@ it's a single-user store, and the rare schema change ships as a one-off script.
 |------|------|
 | `src/app.py` | Flask app factory + entry point (`uv run app`); schedules the daily 05:30 backfill in-process via APScheduler |
 | `src/routes.py` | The endpoints below |
-| `src/models.py` | `UsageRecord` / `QuotaSnapshot` / `UsageStats` models + JSON parsing |
+| `src/models.py` | `UsageRecord` / `QuotaSnapshot` models + JSON parsing |
+| `src/pricing.py` | API list prices per model: the only price table |
+| `src/usage.py` | Reads usage from the DB, grouped in SQL and priced |
+| `src/quota.py` | Which polled quota readings to store, and their history for the charts |
 | `src/analytics.py` | On-demand aggregation for `/api/analytics` (cost, breakdowns, buckets) |
 | `src/database.py` | Engine, `session_scope`, `init_db` |
 | `src/config.py` | All config (read from `pyproject.toml`) + `DATABASE_URL`; CLI for install scripts |
-| `src/ingest.py` | `insert_usage_records`: collapse lines to one row per request, upsert, move lifetime cost by the change. Shared by `POST /api/records` and the backfill |
+| `src/ingest.py` | `insert_usage_records`: collapse lines to one row per request, upsert. Shared by `POST /api/records` and the backfill |
 | `src/backfill.py` | `uv run backfill`: load this machine's `~/.claude/projects/**/*.jsonl` straight into the DB |
 | `src/weekly_report.py` | `uv run weekly-report`: usage and cost report, rendered into `src/weekly_report.html` |
 | `src/telemetry.py` | Self-observability: `initialize()`s this service against [Spyglass](https://github.com/momonala/spyglass) once per process, exporting `logger`/`metrics` |
@@ -109,7 +109,7 @@ Metrics emitted (stat names auto-prefixed `claude-usage-notch-server.{function}.
 |------|-------|---------|
 | `post_records.records_inserted` | `routes.py` | `/api/records` ingest volume |
 | `post_quota_snapshots.quota_snapshots_inserted` | `routes.py` | `/api/quota_snapshots` ingest volume |
-| `get_analytics.duration` | `routes.py` | `/api/analytics` latency (full-table scan for `lifetime_cost` on every call) |
+| `get_analytics.duration` | `routes.py` | `/api/analytics` latency (every call groups the full history in SQL) |
 | `backfill.records_inserted` | `backfill.py` | New records the daily backfill found on this machine |
 
 ## API
@@ -119,7 +119,7 @@ Metrics emitted (stat names auto-prefixed `claude-usage-notch-server.{function}.
 | `/status` | GET | Health check → `{"status": "ok"}` |
 | `/api/records` | POST | Upsert a batch of JSONL lines as one row per request (idempotent by `request_id`) |
 | `/api/quota_snapshots` | POST | Upsert a batch of polled quota readings (idempotent by `window_type`+`timestamp`) |
-| `/api/analytics` | GET | Pre-aggregated chart data for the session/weekly/month + lookback windows |
+| `/api/analytics` | GET | Pre-aggregated chart data for one period |
 
 ### POST /api/records
 
@@ -145,7 +145,7 @@ fetched from the provider. `window_type` is the app's own window name
 `GET /api/analytics` filters on. Upsert is
 `INSERT … ON CONFLICT(window_type, timestamp) DO NOTHING`, so re-posting (or two
 devices polling the same account a moment apart) is safe. A reading is only stored
-when its value or reset time changed, or `QUOTA_HEARTBEAT_INTERVAL` (10 min) passed
+when its value or reset time changed, or `HEARTBEAT_INTERVAL` (10 min) passed
 since the last stored one for that window; the rest count as `skipped`.
 
 ```bash
@@ -158,39 +158,31 @@ Response: `{"inserted": N, "skipped": M}`.
 
 ### GET /api/analytics
 
-Aggregates records into the chart payload the app renders. The five `*_since` params are
-required ISO8601 timestamps marking the start of each window; `granularity` is optional:
-
 ```bash
-curl 'http://localhost:5014/api/analytics?session_since=2026-06-12T07:00:00Z&session_cost_since=2026-06-12T11:00:00Z&weekly_since=2026-06-06T00:00:00Z&month_since=2026-05-13T00:00:00Z&lookback_since=2026-05-13T00:00:00Z&granularity=day'
+curl 'http://localhost:5014/api/analytics?period=30D&tz=Europe/Berlin&session_since=2026-12-24T14:00:00Z'
 ```
 
-`session_since` is a wide 24h window so `session_buckets` can show the 5h rolling session
-resetting several times across the chart — it does **not** drive the "Session" cost pill.
-`session_cost_since` is the actual current 5h session start and drives `session_cost`
-exclusively; conflating the two let "Session" pick up spend from outside the real window
-and exceed "Today". `weekly_since` / `month_since` are fixed reference windows (7d / 30d)
-driving the remaining cost pills and the weekly chart. `lookback_since` follows the app's
-1D/7D/30D/All selector and drives the period-labeled breakdowns and spend/sessions series
-— keep it independent of the fixed windows so, e.g., switching to 7D doesn't shrink the
-"Month" figure.
+| Param | Meaning |
+|-------|---------|
+| `period` | `1D`, `7D`, `30D` or `All`. Sets the breakdowns, `hourly_activity` and the two series |
+| `tz` | IANA time zone that hours, days and months follow |
+| `session_since` | Start of the current 5-hour session. Optional; defaults to 5 hours ago |
 
-`granularity` sets the spend/sessions bucket width: `hour` (the 1D view → 24 hourly
-buckets), `day` (7D/30D → daily buckets, the default), or `month` (All → one bucket per
-calendar month from the first record). Bucket starts in `daily_cost` / `daily_sessions`
-are ISO8601 timestamps regardless of granularity.
+| Field | Content |
+|-------|---------|
+| `costs` | `session`, `today`, `week` (7 days), `month` (30 days), `lifetime`. The same for every `period` |
+| `daily_average` | `cost` and `sessions` per day over the last 30 days, idle days included |
+| `token_types`, `models`, `projects`, `skills` | `label`, `tokens`, `cost` and `fraction` of the period's cost; the last three are the top 5 by cost |
+| `cost_series`, `session_series` | One value per hour (`1D`), day (`7D`, `30D`) or month (`All`) |
+| `hourly_activity` | Average requests per hour of day |
+| `cache_hit_rate` | Share of prompt tokens read from the cache |
+| `session_buckets`, `weekly_buckets` | Tokens without cache reads, per minute over 24 hours and per hour over 7 days |
+| `session_quota_history`, `weekly_quota_history`, `credit_quota_history` | Polled quota readings, oldest first, without repeats |
+| `unpriced_models` | Models that used tokens but aren't in `src/pricing.py`; their cost counts as 0 |
 
-Returns costs (`session_cost`, `weekly_cost`, `month_cost`, `lifetime_cost`, …),
-`average_daily_cost_30d` / `average_daily_sessions_30d` (per-day means over the `month_since`
-window, idle days included), `cache_hit_rate`, token-type fractions, `model_breakdown` / `project_breakdown` /
-`skill_breakdown`, `daily_cost` / `daily_sessions`, per-minute `session_buckets` +
-per-hour `weekly_buckets` (token counts), and `session_quota_history` /
-`weekly_quota_history` — the real polled `quota_snapshots` readings covering the same
-spans as `session_buckets` / `weekly_buckets`, oldest first. The latter two are empty
-until a client has pushed at least one reading for that window; the app falls back to
-a token-based estimate when empty (see `UsageChartView.swift`). The DB fetch floor is
-`min(lookback_since, month_since)`; only `lifetime_cost` scans the full history (cost
-columns only). See `src/analytics.py`.
+Costs are what the usage would have cost at [API list prices](https://platform.claude.com/docs/en/about-claude/pricing).
+A Claude plan charges a flat price instead, so they measure value, not spending. When Anthropic releases a
+model or changes a price, update `src/pricing.py`; every figure is calculated from tokens on each request.
 
 ### Record schema
 
@@ -210,7 +202,7 @@ ephemeral_1h_tokens
 `percent_used` is required (0...1+); `resets_at` is optional.
 
 ```
-window_type, timestamp, percent_used, resets_at, source
+window_type, timestamp, percent_used, resets_at
 ```
 
 ## Deployment
