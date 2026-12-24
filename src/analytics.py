@@ -53,6 +53,8 @@ def _columns_for(model: type, row_contract: type) -> tuple:
 USAGE_ROW_COLUMNS = _columns_for(UsageRecord, UsageRow)
 QUOTA_ROW_COLUMNS = _columns_for(QuotaSnapshot, QuotaRow)
 
+MONTH_WINDOW_DAYS = 30
+
 # USD per million tokens, (input, output) per model family.
 _MODEL_RATES: dict[str, tuple[float, float]] = {
     "fable": (10.0, 50.0),
@@ -120,19 +122,30 @@ def _add_months(start: datetime, n: int) -> datetime:
 
 def _build_hourly_activity(
     records: list[UsageRow],
+    granularity: str,
     lookback_cutoff: datetime,
     now: datetime,
 ) -> list[dict]:
-    """Average API requests per hour-of-day across the lookback period."""
-    now_naive = now.replace(tzinfo=None)
-    cutoff_naive = lookback_cutoff.replace(tzinfo=None)
-    days = max(1, (now_naive.date() - cutoff_naive.date()).days + 1)
+    """Average API requests per hour-of-day across the lookback period.
+
+    The "month" (All) view averages from the earliest record, as its cutoff is the epoch.
+    """
+    start = lookback_cutoff
+    if granularity == "month":
+        start = min((r.timestamp for r in records), default=now)
+    days = max(1, (now.date() - start.date()).days + 1)
 
     counts_by_hour: dict[int, int] = defaultdict(int)
     for r in records:
         counts_by_hour[r.timestamp.hour] += 1
 
     return [{"hour": h, "value": counts_by_hour.get(h, 0) / days} for h in range(24)]
+
+
+def _average_daily_sessions(month_records: list[UsageRow]) -> float:
+    """Mean distinct sessions per UTC day over the trailing 30-day window, idle days included."""
+    session_days = {(r.timestamp.date(), r.session_id) for r in month_records if r.session_id}
+    return len(session_days) / MONTH_WINDOW_DAYS
 
 
 def _build_series(
@@ -379,6 +392,8 @@ def compute_analytics(req: AnalyticsRequest) -> dict:
         "today_cost": today_cost,
         "weekly_cost": weekly_cost,
         "month_cost": month_cost,
+        "average_daily_cost_30d": month_cost / MONTH_WINDOW_DAYS,
+        "average_daily_sessions_30d": _average_daily_sessions(req.month_records),
         "lifetime_cost": req.lifetime_cost,
         "cache_hit_rate": cache_hit_rate,
         "cache_savings_usd": cache_savings,
@@ -400,7 +415,9 @@ def compute_analytics(req: AnalyticsRequest) -> dict:
         "session_quota_history": _quota_history(req.session_quota),
         "weekly_quota_history": _quota_history(req.weekly_quota),
         "credit_quota_history": _quota_history(req.month_quota),
-        "hourly_activity": _build_hourly_activity(req.lookback_records, req.lookback_cutoff, now),
+        "hourly_activity": _build_hourly_activity(
+            req.lookback_records, req.granularity, req.lookback_cutoff, now
+        ),
         # 24h of minute buckets: the session window is 5h, but the app charts the
         # last 24h so the window can be seen resetting several times across the span.
         "session_buckets": _make_buckets(req.session_records, req.session_cutoff, "minute", 24 * 60),

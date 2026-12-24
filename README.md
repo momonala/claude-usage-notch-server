@@ -181,7 +181,8 @@ calendar month from the first record). Bucket starts in `daily_cost` / `daily_se
 are ISO8601 timestamps regardless of granularity.
 
 Returns costs (`session_cost`, `weekly_cost`, `month_cost`, `lifetime_cost`, …),
-`cache_hit_rate`, token-type fractions, `model_breakdown` / `project_breakdown` /
+`average_daily_cost_30d` / `average_daily_sessions_30d` (per-day means over the `month_since`
+window, idle days included), `cache_hit_rate`, token-type fractions, `model_breakdown` / `project_breakdown` /
 `skill_breakdown`, `daily_cost` / `daily_sessions`, per-minute `session_buckets` +
 per-hour `weekly_buckets` (token counts), and `session_quota_history` /
 `weekly_quota_history` — the real polled `quota_snapshots` readings covering the same

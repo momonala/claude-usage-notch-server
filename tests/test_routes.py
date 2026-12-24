@@ -626,6 +626,42 @@ def test_analytics_month_granularity_spans_record_months(client):
     assert all("T00:00:00" in d["date"] for d in body["daily_cost"])
 
 
+def test_analytics_all_hourly_activity_averages_from_first_record(client):
+    first = datetime.now(UTC) - timedelta(days=9)
+    ts = first.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    client.post("/api/records", json=[_record("ha1", ts)])
+    base = _ANALYTICS_PARAMS.rsplit("&lookback_since=", 1)[0]
+    body = client.get(
+        f"/api/analytics?{base}&lookback_since=1970-01-01T00:00:00.000Z&granularity=month"
+    ).get_json()
+    assert body["hourly_activity"][first.hour]["value"] == pytest.approx(1 / 10)
+
+
+def test_analytics_30d_averages_ignore_lookback_and_count_sessions_per_day(client):
+    tokens = {
+        "model": "claude-sonnet-4-6",
+        "input_tokens": 1_000_000,
+        "output_tokens": 0,
+        "cache_creation_tokens": 0,
+        "cache_read_tokens": 0,
+    }
+    client.post(
+        "/api/records",
+        json=[
+            _record("a1", "2026-06-01T08:00:00.000Z", session_id="s1", **tokens),
+            _record("a2", "2026-06-01T09:00:00.000Z", session_id="s1", **tokens),
+            _record("a3", "2026-06-02T08:00:00.000Z", session_id="s1", **tokens),
+            _record("a4", "2026-06-02T09:00:00.000Z", session_id="s2", **tokens),
+            _record("a5", "2026-05-01T09:00:00.000Z", session_id="s3", **tokens),
+        ],
+    )
+    base = _ANALYTICS_PARAMS.rsplit("&lookback_since=", 1)[0]
+    for lookback_since in ("2026-06-02T00:00:00.000Z", "1970-01-01T00:00:00.000Z"):
+        body = client.get(f"/api/analytics?{base}&lookback_since={lookback_since}").get_json()
+        assert body["average_daily_sessions_30d"] == pytest.approx(3 / 30)
+        assert body["average_daily_cost_30d"] == pytest.approx(12 / 30)
+
+
 def test_analytics_rejects_invalid_granularity(client):
     params = f"{_ANALYTICS_PARAMS}&granularity=week"
     assert client.get(f"/api/analytics?{params}").status_code == 400
