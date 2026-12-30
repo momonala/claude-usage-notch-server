@@ -28,7 +28,3 @@ __pycache__/
 # Database (local runtime data)
 *.db*
 *.sqlite
-
-# Build artefacts
-deploy.sh
-sync.sh
