@@ -1,7 +1,7 @@
 """Render a token and cost report from the local SQLite DB as a self-contained HTML page.
 
 Usage:
-    bash sync.sh pull && uv run weekly-report
+    deploy db pull && uv run weekly-report
     uv run weekly-report --since 2026-07-20 --out ~/Desktop/claude-usage.html
 """
 

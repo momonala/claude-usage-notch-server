@@ -10,6 +10,7 @@ The notch app POSTs both and reads aggregates back from /api/analytics.
 
 from datetime import UTC
 from datetime import datetime
+from functools import cache
 from pathlib import PurePosixPath
 
 from sqlalchemy import Boolean
@@ -36,13 +37,11 @@ def format_timestamp(value: datetime) -> str:
     """Serialise to ISO8601 (UTC) with exactly 3 fractional digits and a trailing Z.
 
     Millisecond precision is the format Swift's `ISO8601DateFormatter` parses
-    reliably; `datetime.isoformat()` would emit 6-digit microseconds, which it does
-    not round-trip.
+    reliably; the default 6-digit microseconds don't round-trip.
     """
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
-    utc = value.astimezone(UTC)
-    return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
+    return value.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def naive_utc(value: datetime) -> datetime:
@@ -119,5 +118,6 @@ class UsageRecord(Base):
         }
 
 
+@cache
 def project_from_cwd(cwd: str) -> str:
     return PurePosixPath(cwd).name or "unknown"

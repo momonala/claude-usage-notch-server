@@ -33,6 +33,7 @@ from src.quota import quota_history
 from src.quota import store_quota_snapshots
 from src.telemetry import metrics
 from src.usage import Resolution
+from src.usage import load_history
 from src.usage import load_usage
 
 SESSION_LENGTH = timedelta(hours=5)
@@ -132,7 +133,7 @@ def get_analytics():
         last_24h = now - timedelta(hours=24)
         past_hours = baseline_hours(midnight(now))
         result = compute_analytics(
-            history=load_usage(db, Resolution.HOUR, tz),
+            history=load_history(db, tz),
             last_24h=load_usage(db, Resolution.MINUTE, tz, since=last_24h),
             period=period,
             now=now,

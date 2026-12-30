@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 import src.database as database
 import src.quota as quota
+import src.usage as usage
 from src.models import Base
 
 
@@ -21,5 +22,6 @@ def temp_db(tmp_path, monkeypatch):
         database, "SessionLocal", sessionmaker(bind=engine, expire_on_commit=False, future=True)
     )
     monkeypatch.setattr(quota, "_last_stored", {})
+    monkeypatch.setattr(usage, "_history", None)
     Base.metadata.create_all(engine)
     yield

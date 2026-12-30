@@ -1,7 +1,7 @@
 """Read usage history from the DB, grouped in SQL and priced.
 
-Grouping in SQL turns ~100K requests into ~10K rows, so one query can cover all of history
-on every call and nothing needs a cached total.
+Grouping in SQL turns ~100K requests into ~10K rows, so one query can cover all of history.
+That still takes about a second on the Pi, so `load_history` reuses the result until a record changes.
 """
 
 from collections.abc import Iterable
@@ -94,6 +94,24 @@ def load_usage(
         )
         for row in db.execute(query)
     ]
+
+
+_history: tuple[tuple, list[UsageSlice]] | None = None
+
+
+def load_history(db: Session, tz: ZoneInfo) -> list[UsageSlice]:
+    """All usage by hour, reused while nothing has been written.
+
+    Every write adds a record or raises one's `output_tokens` (see `ingest.py`), so the count and
+    the total output identify the stored data, whichever process wrote it.
+    """
+    global _history
+    count, output = db.execute(select(func.count(), func.sum(UsageRecord.output_tokens))).one()
+    key = (tz.key, count, output)
+    cached = _history
+    if cached is None or cached[0] != key:
+        cached = _history = (key, load_usage(db, Resolution.HOUR, tz))
+    return cached[1]
 
 
 def unpriced_models(slices: Iterable[UsageSlice]) -> list[str]:

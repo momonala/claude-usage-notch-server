@@ -44,7 +44,7 @@ uv run app          # Flask API on flask_port
 ### Usage report
 
 ```bash
-bash sync.sh pull                                    # copy the DB down from the Pi
+deploy db pull                                       # copy the DB down from the Pi
 uv run weekly-report                                 # all data -> tmp/weekly-report.html
 uv run weekly-report --since 2026-07-20 --out ~/Desktop/claude-usage.html
 ```
@@ -81,7 +81,7 @@ it's a single-user store, and the rare schema change ships as a one-off script.
 | `src/routes.py` | The endpoints below |
 | `src/models.py` | `UsageRecord` / `QuotaSnapshot` models + JSON parsing |
 | `src/pricing.py` | API list prices per model: the only price table |
-| `src/usage.py` | Reads usage from the DB, grouped in SQL and priced |
+| `src/usage.py` | Reads usage from the DB, grouped in SQL and priced; keeps the full history in memory until a record changes |
 | `src/baseline.py` | Averages past usage by hour or weekday, for the faint line behind each chart |
 | `src/quota.py` | Which polled quota readings to store, and their history for the charts |
 | `src/analytics.py` | On-demand aggregation for `/api/analytics` (cost, breakdowns, buckets) |
@@ -110,7 +110,7 @@ Metrics emitted (stat names auto-prefixed `claude-usage-notch-server.{function}.
 |------|-------|---------|
 | `post_records.records_inserted` | `routes.py` | `/api/records` ingest volume |
 | `post_quota_snapshots.quota_snapshots_inserted` | `routes.py` | `/api/quota_snapshots` ingest volume |
-| `get_analytics.duration` | `routes.py` | `/api/analytics` latency (every call groups the full history in SQL) |
+| `get_analytics.duration` | `routes.py` | `/api/analytics` latency (the first call after a write regroups the full history in SQL) |
 | `backfill.records_inserted` | `backfill.py` | New records the daily backfill found on this machine |
 
 ## API
@@ -142,7 +142,7 @@ Response: `{"inserted": N, "updated": U, "skipped": M}`.
 
 Body is a JSON **array** of polled quota readings — one per window the client just
 fetched from the provider. `window_type` is the app's own window name
-(`session`, `weekly`, `weeklyModel`, `monthly`), which is what
+(`session`, `weekly`, `weeklyModel`, `weeklyFable`, `monthly`), which is what
 `GET /api/analytics` filters on. Upsert is
 `INSERT … ON CONFLICT(window_type, timestamp) DO NOTHING`, so re-posting (or two
 devices polling the same account a moment apart) is safe. A reading is only stored

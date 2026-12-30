@@ -5,6 +5,7 @@ Source: https://platform.claude.com/docs/en/about-claude/pricing
 
 import re
 from dataclasses import dataclass
+from functools import cache
 
 LONG_PROMPT_TOKENS = 100_000
 
@@ -81,6 +82,7 @@ class Tokens:
 CATEGORIES = ("input", "output", "cache_write", "cache_read")
 
 
+@cache
 def rates_for(model: str, long_prompt: bool = False) -> Rates | None:
     """The model's rates, or None when it isn't in the table. Dated snapshots share their model's price."""
     model = re.sub(r"-\d{8}$", "", model)
@@ -105,6 +107,7 @@ def cost_by_category(model: str, tokens: Tokens, long_prompt: bool = False) -> d
     }
 
 
+@cache
 def model_label(model: str) -> str:
     """'claude-opus-5-5' -> 'Opus 5.5', 'claude-haiku-4-5-20251001' -> 'Haiku 4.5'."""
     match = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?", model)
