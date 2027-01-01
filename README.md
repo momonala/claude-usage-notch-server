@@ -5,17 +5,11 @@
 A store for Claude Code usage records. The [ClaudeUsageNotch](https://github.com/momonala/ClaudeUsageNotch)
 macOS app parses `~/.claude/projects/**/*.jsonl`, extracts one record per `assistant`
 line, and POSTs them here. Claude Code writes one line per content block of a response,
-each repeating that request's token usage, so the server stores one row per `request_id`. The app's analytics chart reads them back. This lets usage
-history outlive the ~30-day JSONL retention and loads the chart faster than re-parsing
-local files.
+each repeating that request's token usage, so the server stores one row per `request_id`. This lets usage history outlive the ~30-day JSONL
+retention and loads the app's charts faster than re-parsing local files.
 
 It aggregates them on demand for the chart via `/api/analytics` (cost, cache-hit rate, model/project/
 skill breakdowns, daily series, time buckets).
-
-## Prerequisites
-
-- Python 3.12+
-- [uv](https://github.com/astral-sh/uv) for dependency management
 
 ## Configuration
 
@@ -29,17 +23,19 @@ flask_host = "127.0.0.1"   # bind address
 db_path = "data/claude-usage.db"  # SQLite file, relative to the working directory
 spyglass_host = "localhost:5013"  # where this service's own metrics/logs are shipped
 spyglass_dashboard_url = "https://spyglass.mnalavadi.org/dashboard/claude-usage-notch-server"
+report_work_paths = [...]  # path fragments that count as work in the weekly report
 ```
-
-`install.sh` reads `flask_port` and the project name via `uv run config` to wire up
-the systemd service and Cloudflare route.
 
 ## Running
 
 ```bash
 uv sync
-uv run app          # Flask API on flask_port
+uv run app                # Flask API on flask_port
+bash test-and-lint.sh     # pytest, ruff format, ruff check
 ```
+
+Starting the app also schedules the daily backfill (05:30), which loads this machine's own Claude Code
+transcripts into the DB. Run it by hand with `uv run backfill`.
 
 ### Usage report
 
@@ -73,7 +69,7 @@ ClaudeUsageNotch app ──POST /api/records──► Flask API ──► SQLite
 ```
 
 Tables are created on startup via SQLAlchemy `create_all`. There's no migration tooling:
-it's a single-user store, and the rare schema change ships as a one-off script.
+a schema change needs a one-off script.
 
 | File | Role |
 |------|------|
@@ -96,21 +92,20 @@ it's a single-user store, and the rare schema change ships as a one-off script.
 
 This service reports its own operational metrics and logs to a [Spyglass](https://github.com/momonala/spyglass)
 server (see `src/telemetry.py`), separate from the usage data it stores about *other*
-Claude Code sessions. `src/telemetry.py` is imported once per process entry point
-(`app.py`) — the import calls `spyglass.initialize()` exactly once, which attaches
-a log-shipping handler to the root logger and creates the shared `metrics`
-collector; every module in that process gets remote log shipping for free via
-propagation, and imports `metrics` from `src.telemetry` when it needs to emit a
-counter or timing. Don't call `initialize()` a second time within the same process —
-it isn't idempotent and would attach a duplicate log handler.
+Claude Code sessions. Importing it calls `spyglass.initialize()`, which attaches a
+log-shipping handler to the root logger and creates the shared `metrics` collector.
+To emit a counter or timing, import `metrics` from `src.telemetry`. Don't call
+`initialize()` again in the same process: it would attach a second handler and send
+every log line twice.
 
-Metrics emitted (stat names auto-prefixed `claude-usage-notch-server.{function}.*`):
+Main metrics (stat names auto-prefixed `claude-usage-notch-server.{function}.*`):
 
 | Stat | Where | Meaning |
 |------|-------|---------|
 | `post_records.records_inserted` | `routes.py` | `/api/records` ingest volume |
 | `post_quota_snapshots.quota_snapshots_inserted` | `routes.py` | `/api/quota_snapshots` ingest volume |
 | `get_analytics.duration` | `routes.py` | `/api/analytics` latency (the first call after a write regroups the full history in SQL) |
+| `post_records.payload_rejected`, `post_quota_snapshots.payload_rejected` | `routes.py` | Bad input, tagged with `reason` and `device` |
 | `backfill.records_inserted` | `backfill.py` | New records the daily backfill found on this machine |
 
 ## API
@@ -142,8 +137,8 @@ Response: `{"inserted": N, "updated": U, "skipped": M}`.
 
 Body is a JSON **array** of polled quota readings — one per window the client just
 fetched from the provider. `window_type` is the app's own window name
-(`session`, `weekly`, `weeklyModel`, `weeklyFable`, `monthly`), which is what
-`GET /api/analytics` filters on. Upsert is
+(`session`, `weekly`, `weeklyModel`, `weeklyFable`, `monthly`).
+`GET /api/analytics` returns `session`, `weekly` and `monthly`. Upsert is
 `INSERT … ON CONFLICT(window_type, timestamp) DO NOTHING`, so re-posting (or two
 devices polling the same account a moment apart) is safe. A reading is only stored
 when its value or reset time changed, or `HEARTBEAT_INTERVAL` (10 min) passed
@@ -210,6 +205,6 @@ window_type, timestamp, percent_used, resets_at
 
 ## Deployment
 
-`install/install.sh` installs a systemd service on the Raspberry Pi
-(`projects_claude-usage-notch-server.service`) and registers a Cloudflare
-tunnel route at `claude-usage-notch-server.mnalavadi.org`.
+Runs on the Raspberry Pi as `projects_claude-usage-notch-server.service`, at
+`claude-usage-notch-server.mnalavadi.org` behind Cloudflare Access. Deploy with `deploy code pull`.
+The Pi's database is the live one.
