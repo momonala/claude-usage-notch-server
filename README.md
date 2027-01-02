@@ -22,7 +22,6 @@ flask_port = 5014          # port the API listens on
 flask_host = "127.0.0.1"   # bind address
 db_path = "data/claude-usage.db"  # SQLite file, relative to the working directory
 spyglass_host = "localhost:5013"  # where this service's own metrics/logs are shipped
-spyglass_dashboard_url = "https://spyglass.mnalavadi.org/dashboard/claude-usage-notch-server"
 report_work_paths = [...]  # path fragments that count as work in the weekly report
 ```
 
