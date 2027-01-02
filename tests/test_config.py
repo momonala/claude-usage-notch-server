@@ -1,5 +1,3 @@
-"""The config values install.sh reads."""
-
 import typer
 from typer.testing import CliRunner
 

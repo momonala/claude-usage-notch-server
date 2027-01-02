@@ -1,7 +1,7 @@
 """Flask app factory and entry point.
 
 Run locally:  uv run app
-Served by systemd in production (see install/).
+Served by systemd in production (see [tool.deploy.services] in pyproject.toml).
 """
 
 import logging

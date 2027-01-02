@@ -3,9 +3,6 @@
 There are no secrets, so there is no `.env` — project identity comes from
 `[project]` and operational config from `[tool.config]`. `DATABASE_URL` is derived
 here so the Flask app, the DB layer, and the git backup tool all agree on one path.
-
-`install.sh` shells out to `uv run config --project-name` and `--flask-port` to wire
-up the systemd service and Cloudflare route.
 """
 
 import tomllib

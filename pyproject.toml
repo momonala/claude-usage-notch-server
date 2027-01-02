@@ -27,6 +27,14 @@ spyglass_host = "localhost:5013"
 spyglass_dashboard_url = "https://spyglass.mnalavadi.org/dashboard/claude-usage-notch-server"
 report_work_paths = ["/code/rev-ops", "/code/market-data", "/code/ingestion", "/code/analytics"]
 
+[tool.deploy.services.main]
+run = "app"
+port = "flask_port"
+hostname = "claude-usage-notch-server"
+
+[tool.deploy.services.main.systemd]
+Environment = "PATH=/home/mnalavadi/.local/bin:/usr/local/bin:/usr/bin:/bin"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
