@@ -30,7 +30,7 @@ report_work_paths = [...]  # path fragments that count as work in the weekly rep
 ```bash
 uv sync
 uv run app                # Flask API on flask_port
-bash test-and-lint.sh     # pytest, ruff format, ruff check
+uv run --with pytest --with pytest-cov pytest   # tests
 ```
 
 Starting the app also schedules the daily backfill (05:30), which loads this machine's own Claude Code
